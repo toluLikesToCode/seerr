@@ -18,6 +18,7 @@ import { MediaRequest } from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import notificationManager, { Notification } from '@server/lib/notifications';
+import { captureServerEvent } from '@server/lib/posthog';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isEqual, truncate } from 'lodash';
@@ -982,6 +983,25 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
       return;
     }
 
+    const entity = event.entity as MediaRequest;
+    if (entity.requestedBy?.id) {
+      if (entity.status === MediaRequestStatus.APPROVED) {
+        captureServerEvent(String(entity.requestedBy.id), 'request_approved', {
+          requestId: entity.id,
+          mediaType: entity.media?.mediaType,
+          tmdbId: entity.media?.tmdbId,
+          is4k: entity.is4k,
+        });
+      } else if (entity.status === MediaRequestStatus.DECLINED) {
+        captureServerEvent(String(entity.requestedBy.id), 'request_declined', {
+          requestId: entity.id,
+          mediaType: entity.media?.mediaType,
+          tmdbId: entity.media?.tmdbId,
+          is4k: entity.is4k,
+        });
+      }
+    }
+
     try {
       await this.sendToRadarr(event.entity as MediaRequest);
       await this.sendToSonarr(event.entity as MediaRequest);
@@ -1019,6 +1039,16 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
   public async afterInsert(event: InsertEvent<MediaRequest>): Promise<void> {
     if (!event.entity) {
       return;
+    }
+
+    const entity = event.entity as MediaRequest;
+    if (entity.requestedBy?.id) {
+      captureServerEvent(String(entity.requestedBy.id), 'media_requested', {
+        requestId: entity.id,
+        mediaType: entity.media?.mediaType,
+        tmdbId: entity.media?.tmdbId,
+        is4k: entity.is4k,
+      });
     }
 
     try {

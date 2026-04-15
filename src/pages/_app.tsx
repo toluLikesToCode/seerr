@@ -1,5 +1,6 @@
 import Layout from '@app/components/Layout';
 import LoadingBar from '@app/components/LoadingBar';
+import PostHogProvider from '@app/components/PostHogProvider';
 import PWAHeader from '@app/components/PWAHeader';
 import ServiceWorkerSetup from '@app/components/ServiceWorkerSetup';
 import StatusChecker from '@app/components/StatusChecker';
@@ -220,7 +221,9 @@ const CoreApp: Omit<NextAppComponentType, 'origGetInitialProps'> = ({
                 </Head>
                 <StatusChecker />
                 <ServiceWorkerSetup />
-                <UserContext initialUser={user}>{component}</UserContext>
+                <UserContext initialUser={user}>
+                  <PostHogProvider>{component}</PostHogProvider>
+                </UserContext>
               </ToastProvider>
             </InteractionProvider>
           </SettingsProvider>

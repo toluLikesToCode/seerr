@@ -7,6 +7,7 @@ import { getRepository } from '@server/datasource';
 import { User } from '@server/entity/User';
 import { startJobs } from '@server/job/schedule';
 import { Permission } from '@server/lib/permissions';
+import { captureServerEvent, identifyServerUser } from '@server/lib/posthog';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
@@ -14,6 +15,7 @@ import { checkAvatarChanged } from '@server/routes/avatarproxy';
 import { ApiError } from '@server/types/error';
 import { getAppVersion } from '@server/utils/appVersion';
 import { getHostname } from '@server/utils/getHostname';
+import { getRequestContext } from '@server/utils/requestAnalytics';
 import axios from 'axios';
 import { Router } from 'express';
 import net from 'net';
@@ -95,6 +97,15 @@ authRoutes.post('/plex', async (req, res, next) => {
       startJobs();
 
       await userRepository.save(user);
+      identifyServerUser(String(user.id), {
+        email: user.email,
+        username: user.plexUsername,
+        userType: 'plex',
+      });
+      captureServerEvent(String(user.id), 'user_signed_up', {
+        method: 'plex',
+        ...getRequestContext(req),
+      });
     } else {
       const mainUser = await userRepository.findOneOrFail({
         select: { id: true, plexToken: true, plexId: true, email: true },
@@ -181,6 +192,15 @@ authRoutes.post('/plex', async (req, res, next) => {
           });
 
           await userRepository.save(user);
+          identifyServerUser(String(user.id), {
+            email: user.email,
+            username: user.plexUsername,
+            userType: 'plex',
+          });
+          captureServerEvent(String(user.id), 'user_signed_up', {
+            method: 'plex',
+            ...getRequestContext(req),
+          });
         }
       } else {
         logger.warn(
@@ -204,6 +224,11 @@ authRoutes.post('/plex', async (req, res, next) => {
     if (req.session) {
       req.session.userId = user.id;
     }
+
+    captureServerEvent(String(user.id), 'user_logged_in', {
+      method: 'plex',
+      ...getRequestContext(req),
+    });
 
     return res.status(200).json(user?.filter() ?? {});
   } catch (e) {
@@ -358,6 +383,16 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
         user.avatar = getUserAvatarUrl(user);
 
         await userRepository.save(user);
+        identifyServerUser(String(user.id), {
+          username: user.jellyfinUsername,
+          userType:
+            body.serverType === MediaServerType.JELLYFIN ? 'jellyfin' : 'emby',
+        });
+        captureServerEvent(String(user.id), 'user_signed_up', {
+          method:
+            body.serverType === MediaServerType.JELLYFIN ? 'jellyfin' : 'emby',
+          ...getRequestContext(req),
+        });
       } else {
         logger.info(
           'Sign-in attempt from Jellyfin user with access to the media server; editing admin user for Seerr',
@@ -480,6 +515,20 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
         await user.setPassword(body.password ?? '');
       }
       await userRepository.save(user);
+      identifyServerUser(String(user.id), {
+        username: user.jellyfinUsername,
+        userType:
+          settings.main.mediaServerType === MediaServerType.JELLYFIN
+            ? 'jellyfin'
+            : 'emby',
+      });
+      captureServerEvent(String(user.id), 'user_signed_up', {
+        method:
+          settings.main.mediaServerType === MediaServerType.JELLYFIN
+            ? 'jellyfin'
+            : 'emby',
+        ...getRequestContext(req),
+      });
     }
 
     if (user && user.jellyfinUserId) {
@@ -505,6 +554,16 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
     // Set logged in session
     if (req.session) {
       req.session.userId = user?.id;
+    }
+
+    if (user?.id) {
+      captureServerEvent(String(user.id), 'user_logged_in', {
+        method:
+          settings.main.mediaServerType === MediaServerType.JELLYFIN
+            ? 'jellyfin'
+            : 'emby',
+        ...getRequestContext(req),
+      });
     }
 
     return res.status(200).json(user?.filter() ?? {});
@@ -630,6 +689,11 @@ authRoutes.post('/local', async (req, res, next) => {
       req.session.userId = user.id;
     }
 
+    captureServerEvent(String(user.id), 'user_logged_in', {
+      method: 'local',
+      ...getRequestContext(req),
+    });
+
     return res.status(200).json(user?.filter() ?? {});
   } catch (e) {
     logger.error('Something went wrong authenticating with Seerr password', {
@@ -696,6 +760,8 @@ authRoutes.post('/logout', async (req, res, next) => {
         }
       }
     }
+
+    captureServerEvent(String(userId), 'user_logged_out', {});
 
     req.session?.destroy((err: Error | null) => {
       if (err) {
